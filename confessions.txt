@@ -1,0 +1,2 @@
+Confession 1: I love programming.
+Confession 2: I love JavaScript.
