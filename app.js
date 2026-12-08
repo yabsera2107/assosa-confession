@@ -4,10 +4,23 @@ const fs = require("fs");
 const path = require("path");
 
 const { Telegraf } = require("telegraf");
+const express = require("express");
 
 const ADMIN_CHAT_ID = -5551954012;
 const ADMIN_IDS = [7476423438];
 const CHANNEL_USERNAME = "@assosaconfess";
+
+// Create data files if they do not exist
+function ensureJsonFile(fileName) {
+  const filePath = path.join(__dirname, fileName);
+
+  if (!fs.existsSync(filePath)) {
+    fs.writeFileSync(filePath, "[]", "utf8");
+  }
+}
+
+ensureJsonFile("confessions.json");
+ensureJsonFile("logs.json");
 
 // Read all confessions
 function readConfessions() {
@@ -168,6 +181,40 @@ if (!token) {
 
 // Create bot
 const bot = new Telegraf(token);
+
+const app = express();
+
+app.use(express.json());
+
+const PORT = process.env.PORT || 3000;
+const WEBHOOK_URL = process.env.WEBHOOK_URL;
+const WEBHOOK_SECRET = process.env.WEBHOOK_SECRET;
+
+if (!WEBHOOK_URL || !WEBHOOK_SECRET) {
+  throw new Error(
+    "WEBHOOK_URL or WEBHOOK_SECRET is missing from environment variables.",
+  );
+}
+
+if (!/^[a-zA-Z0-9_-]{1,256}$/.test(WEBHOOK_SECRET)) {
+  throw new Error(
+    "WEBHOOK_SECRET must contain only letters, numbers, underscores, or hyphens.",
+  );
+}
+
+const webhookPath = `/telegram/${WEBHOOK_SECRET}`;
+
+// Health check for Render
+app.get("/", (req, res) => {
+  res.status(200).send("Assosa Confessions Bot is running!");
+});
+
+// Telegram webhook endpoint
+app.use(
+  bot.webhookCallback(webhookPath, {
+    secretToken: WEBHOOK_SECRET,
+  }),
+);
 
 // Check admin authorization for normal messages
 function isAdmin(ctx) {
@@ -619,16 +666,23 @@ bot.action(/^(approve|reject)_(\d+)$/, async (ctx) => {
   }
 });
 
-// Start the bot
-bot
-  .launch()
-  .then(() => {
-    console.log("Assosa Confessions bot is running!");
-  })
-  .catch((error) => {
-    console.error("Bot failed to start:", error.message);
-  });
+// Start Express and register Telegram webhook
+async function startServer() {
+  try {
+    const webhookUrl = `${WEBHOOK_URL.replace(/\/$/, "")}${webhookPath}`;
 
-// Graceful shutdown
-process.once("SIGINT", () => bot.stop("SIGINT"));
-process.once("SIGTERM", () => bot.stop("SIGTERM"));
+    await bot.telegram.setWebhook(webhookUrl, {
+      secret_token: WEBHOOK_SECRET,
+    });
+
+    app.listen(PORT, "0.0.0.0", () => {
+      console.log(`Assosa Confessions server running on port ${PORT}`);
+      console.log("Telegram webhook registered successfully!");
+    });
+  } catch (error) {
+    console.error("Server startup failed:", error.message);
+    process.exit(1);
+  }
+}
+
+startServer();
